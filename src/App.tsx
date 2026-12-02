@@ -1,24 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { createPortal } from "react-dom";
-import type { User } from "@supabase/supabase-js";
-import { isSupabaseConfigured, publicSupabase, supabase } from "./lib/supabase";
-import type { Profile, Question } from "./lib/supabase";
+import { apiRequest, ApiError, openEventStream } from "./lib/api";
+import type { AppNotification, AuthUser, Profile, Question } from "./lib/api";
 
 type Language = "si" | "en";
 type AuthStep = "identifier" | "password" | "register";
-type SharedProfile = Profile & { questions: Question[] };
-type AppNotification = {
-  id: string;
-  kind: "new_question" | "answer";
-  question_id: string;
-  question_body: string;
-  answer_body: string | null;
-  profile_display_name: string;
-  profile_public_id: string;
-  created_at: string;
-  read_at: string | null;
-};
 type MagicWishCardId = "new-year" | "christmas" | "birthday" | "celebration";
 type MagicWish = {
   cardId: MagicWishCardId;
@@ -216,7 +203,6 @@ const text = {
     publicFeed: "හැමෝටම පේනවා",
     send: "ප්‍රශ්නය යවන්න",
     sending: "යවමින්...",
-    demo: "Demo preview එකක්. ඇත්තටම ප්‍රශ්න යවන්න Supabase සකස් කරන්න.",
     privacyTitle: "ඔයාගේ privacy එක වැදගත්",
     privacyBody: "පිළිතුරු නැති ප්‍රශ්න profile අයිතිකරුට පේනවා. Login වෙලා ප්‍රශ්නය අහපු කෙනාට තමන්ගේ ප්‍රශ්නයත් පේනවා. පිළිතුරු දුන් ප්‍රශ්න සහ පිළිතුරු මේ profile link එක ඇති අයට පේනවා. ඔයාගේ නම පෙන්වන්නේ නැහැ. පුද්ගලික තොරතුරු ලියන්න එපා.",
     anonymousPerson: "නිර්නාමික කෙනෙක්",
@@ -244,24 +230,21 @@ const text = {
     profileSuccess: "Profile එක හදාගත්තා! දැන් link එක share කරන්න. ✨",
     loginSuccess: "සාර්ථකව log වුණා.",
     logoutSuccess: "Log out වුණා.",
-    verificationSent: "Email එකට verification link එකක් යැව්වා. Account එක සක්‍රිය කරන්න link එක open කරන්න.",
     linkCopied: "Profile link එක copy කළා! 💌",
     linkShared: "Profile link එක share කරන්න සූදානම්.",
     askLength: "ප්‍රශ්නය අකුරු 3ත් 500ත් අතර විය යුතුයි.",
     profileLength: "නම අකුරු 2ක්වත්, username එක අකුරු 3ක්වත් තිබිය යුතුයි.",
     duplicateHandle: "මේ username එක දැනටමත් භාවිතා වෙනවා.",
+    duplicateEmail: "මේ email එක දැනටමත් account එකකට භාවිතා වෙනවා.",
     duplicateProfile: "ඔයාගේ account එකට දැනටමත් profile එකක් තියෙනවා.",
     badCredentials: "Email හෝ password වැරදියි.",
-    emailNotVerified: "Email එක තවම verify කරලා නැහැ. Email එකේ verification link එක open කරලා නැවත log in වෙන්න.",
     profileLinkRequired: "ප්‍රශ්නයක් අහන්න profile එකේ share link එකෙන් ඇතුළු වෙන්න.",
     profileUnavailable: "මේ link එකට අදාළ profile එක හමු වුණේ නැහැ.",
     profileLoadError: "Profile එක ගන්න බැරි වුණා. Internet connection එක පරීක්ෂා කරලා නැවත උත්සාහ කරන්න.",
-    profileSetupError: "Profile එකේ දත්ත ගන්න database update එක අවශ්‍යයි. Site ownerට supabase/schema.sql නැවත run කරන්න කියන්න.",
-    questionSetupError: "ප්‍රශ්නය යැවීමට අවශ්‍ය දත්ත සමුදා යාවත්කාලීනය මේ වෙබ් අඩවියේ නැහැ. වෙබ් අඩවියේ අයිතිකරුට Supabase Dashboard හි SQL Editor එකට supabase/schema.sql ගොනුවේ අන්තර්ගතය දමා ක්‍රියාත්මක කරන්න කියන්න. සම්පූර්ණ schema එක ක්‍රියාත්මක කිරීමෙන් මාස 2කට වඩා පැරණි ප්‍රශ්න සහ පිළිතුරු මැකිය හැකි නිසා, ඊට පෙර දත්ත උපස්ථයක් ගන්න. ඉන්පසු නැවත උත්සාහ කරන්න.",
     authError: "Account එක සමඟ සම්බන්ධ වීම අසාර්ථකයි. තොරතුරු පරීක්ෂා කර නැවත උත්සාහ කරන්න.",
     profileError: "Profile එක හදන්න බැරි වුණා. නැවත උත්සාහ කරන්න.",
     questionError: "ප්‍රශ්නය යවන්න බැරි වුණා. ටිකකින් නැවත උත්සාහ කරන්න.",
-    loadError: "දත්ත ලබාගන්න බැරි වුණා. Supabase සැකසුම පරීක්ෂා කරන්න.",
+    loadError: "දත්ත ලබාගන්න බැරි වුණා. PostgreSQL API සැකසුම පරීක්ෂා කරන්න.",
     copyError: "Link එක copy කරන්න බැරි වුණා. Address bar එකෙන් copy කරන්න.",
     profilePrivate: "Profile එක බලන්න ඒකේ share link එක අවශ්‍යයි.",
     howShare: "දැන් WhatsApp හෝ Facebook එකට paste කරන්න.",
@@ -297,10 +280,8 @@ const text = {
     confirmDeleteQuestion: "ඔයාගේ පිළිතුරු නොදුන් ප්‍රශ්නය මකා දමන්නද? මෙය ආපසු හැරවිය නොහැකියි.",
     confirmDeleteReply: "ඔයාගේ පිළිතුර මකා දමන්නද? ප්‍රශ්නය තවදුරටත් profile අයිතිකරුට පෙනෙනවා.",
     postActionPermissionError: "ඔයාට ඔයා ලියපු දේවල් විතරයි වෙනස් කරන්න පුළුවන්.",
-    postActionSetupError: "මෙම ක්‍රියාව සඳහා database update එක අවශ්‍යයි. Site ownerට supabase/migrations/20261121_qa_post_management.sql ක්‍රියාත්මක කරන්න කියන්න.",
     postActionError: "වෙනස්කම සුරකින්න බැරි වුණා. නැවත උත්සාහ කරන්න.",
     answerError: "පිළිතුර යවන්න බැරි වුණා. නැවත උත්සාහ කරන්න.",
-    answerSetupError: "පිළිතුරු යැවීමට database update එක අවශ්‍යයි. Site ownerට supabase/schema.sql නැවත run කරන්න කියන්න.",
     answerPermissionError: "ඔයාගේ profile එකට log වෙලා ඉන්නවාද කියලා පරීක්ෂා කරලා නැවත උත්සාහ කරන්න.",
     answerNetworkError: "පිළිතුර server එකට යවන්න බැරි වුණා. Internet එක පරීක්ෂා කරන්න; ඔයා ලියපු පිළිතුර තවම තියෙනවා.",
     answerTooLong: "පිළිතුර අකුරු 1ත් 2000ත් අතර විය යුතුයි.",
@@ -310,7 +291,6 @@ const text = {
     notificationAnswer: "ඔයාගේ ප්‍රශ්නයට පිළිතුරක් ලැබුණා",
     notificationError: "දැනුම්දීම් ලබාගන්න බැරි වුණා. නැවත උත්සාහ කරන්න.",
     realtimeError: "Live updates සම්බන්ධතාවය නැති වුණා. පිටුව refresh කරලා නැවත උත්සාහ කරන්න.",
-    emailNotificationError: "Email දැනුම්දීම යවන්න බැරි වුණා.",
     magicWish: "Magic Wish",
     magicWishIntro: "ලස්සන card එකක් තෝරන්න. හැමෝටම එකම සුබපැතුම පේනවා; කැමති නම් ලබන්නාගේ නම දාන්න.",
     wishChooseCard: "Card එකක් තෝරන්න",
@@ -398,7 +378,6 @@ const text = {
     publicFeed: "Visible to everyone",
     send: "Send question",
     sending: "Sending...",
-    demo: "Demo preview. Configure Supabase to send and share real data.",
     privacyTitle: "Your privacy matters",
     privacyBody: "Only the profile owner can see unanswered questions, except signed-in askers can see their own. Answered questions and replies are visible to anyone with this profile link. Your name stays hidden from visitors. Don’t include personal information.",
     anonymousPerson: "Anonymous visitor",
@@ -426,24 +405,21 @@ const text = {
     profileSuccess: "Profile created! Share your link. ✨",
     loginSuccess: "You’re logged in.",
     logoutSuccess: "You’re logged out.",
-    verificationSent: "We sent a verification link to your email. Open it to activate your account.",
     linkCopied: "Profile link copied! 💌",
     linkShared: "Ready to share your profile link.",
     askLength: "Your question must be between 3 and 500 characters.",
     profileLength: "Name must be at least 2 characters and username at least 3.",
     duplicateHandle: "That username is already taken.",
+    duplicateEmail: "That email is already in use.",
     duplicateProfile: "Your account already has a profile.",
     badCredentials: "Incorrect email or password.",
-    emailNotVerified: "Your email is not verified yet. Open the verification link in your email, then log in again.",
     profileLinkRequired: "Open a profile using its share link to ask a question.",
     profileUnavailable: "That profile could not be found.",
     profileLoadError: "Could not load this profile. Check your connection and try again.",
-    profileSetupError: "Loading profile questions needs the latest database schema. Ask the site owner to apply supabase/schema.sql.",
-    questionSetupError: "Question sending needs the latest database schema. Ask the site owner to apply supabase/schema.sql.",
     authError: "Could not authenticate. Check your details and try again.",
     profileError: "Could not create your profile. Please try again.",
     questionError: "Could not send your question. Please try again.",
-    loadError: "Could not load data. Check your Supabase setup.",
+    loadError: "Could not load data. Check the PostgreSQL API setup.",
     copyError: "Could not copy the link. Copy it from the address bar.",
     profilePrivate: "You need that profile’s share link to view it.",
     howShare: "Paste it into WhatsApp or Facebook.",
@@ -479,10 +455,8 @@ const text = {
     confirmDeleteQuestion: "Delete your unanswered question? This cannot be undone.",
     confirmDeleteReply: "Delete your reply? The profile owner will still see the question.",
     postActionPermissionError: "You can only change content you posted.",
-    postActionSetupError: "Managing posts needs a database update. Ask the site owner to apply supabase/migrations/20261121_qa_post_management.sql.",
     postActionError: "Could not save that change. Please try again.",
     answerError: "Could not send your reply. Please try again.",
-    answerSetupError: "Sending replies needs the latest database schema. Ask the site owner to apply supabase/schema.sql.",
     answerPermissionError: "Please sign in to the account that owns this profile, then try again.",
     answerNetworkError: "The reply could not reach the server. Check your connection; your draft is still here.",
     answerTooLong: "Your reply must be between 1 and 2000 characters.",
@@ -492,7 +466,6 @@ const text = {
     notificationAnswer: "Your question received a reply",
     notificationError: "Could not load notifications. Please try again.",
     realtimeError: "Live updates disconnected. Refresh the page and try again.",
-    emailNotificationError: "The email notification could not be sent.",
     magicWish: "Magic Wish",
     magicWishIntro: "Choose a beautiful card. Everyone sees the same wish; add the recipient’s name if you like.",
     wishChooseCard: "Choose a card",
@@ -569,8 +542,8 @@ function App() {
   const [handle, setHandle] = useState("");
   const [password, setPassword] = useState("");
   const [notice, setNotice] = useState("");
-  const [authUser, setAuthUser] = useState<User | null>(null);
-  const authUserRef = useRef<User | null>(null);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const authUserRef = useRef<AuthUser | null>(null);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [showNotifications, setShowNotifications] = useState(false);
   const [authIdentifier, setAuthIdentifier] = useState("");
@@ -578,7 +551,7 @@ function App() {
   const [authUsername, setAuthUsername] = useState("");
   const [authDisplayName, setAuthDisplayName] = useState("");
   const [authStep, setAuthStep] = useState<AuthStep>("identifier");
-  const [isLoading, setIsLoading] = useState(isSupabaseConfigured);
+  const [isLoading, setIsLoading] = useState(true);
   const [isSending, setIsSending] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const [showProfileForm, setShowProfileForm] = useState(false);
@@ -622,69 +595,59 @@ function App() {
   );
 
   const loadOwnedProfile = useCallback(async (userId: string): Promise<Profile | null> => {
-    if (!supabase) return null;
-    const { data, error } = await supabase
-      .from("profiles")
-      .select("id, handle, display_name, public_id")
-      .eq("owner_id", userId)
-      .maybeSingle();
-    if (error) {
+    try {
+      const { profile } = await apiRequest<{ profile: Profile | null }>("/profiles/mine");
+      if (authUserRef.current?.id === userId) setMyProfile(profile);
+      return profile;
+    } catch (error) {
+      console.error("Could not load the owned profile", error);
       setNotice(t.loadError);
       return null;
     }
-    const profile = data as Profile | null;
-    if (authUserRef.current?.id === userId) setMyProfile(profile);
-    return profile;
   }, [t.loadError]);
 
   const refreshQuestions = useCallback(async (profilePublicId?: string) => {
     const requestedPublicId = profilePublicId ?? activeProfile?.public_id;
     if (requestedPublicId) {
-      const profileClient = authUser ? supabase : publicSupabase;
-      if (!profileClient) return;
-      const { data, error } = await profileClient.rpc("get_shared_profile", {
-        p_share_id: requestedPublicId,
-      });
-      if (error || !data) {
+      try {
+        const shared = await apiRequest<{ profile: Profile; questions: Question[] }>(
+          `/profiles/${encodeURIComponent(requestedPublicId)}`,
+        );
+        if (activeProfileIdRef.current !== requestedPublicId) return;
+        setActiveProfile((profile) => profile?.public_id === requestedPublicId ? shared.profile : profile);
+        setQuestions(shared.questions ?? []);
+      } catch (error) {
+        console.error("Could not refresh shared profile", error);
         setNotice(t.loadError);
-        return;
       }
-      const shared = data as unknown as SharedProfile;
-      if (activeProfileIdRef.current !== requestedPublicId) return;
-      setActiveProfile((profile) => profile?.public_id === requestedPublicId ? shared : profile);
-      setQuestions(shared.questions ?? []);
       return;
     }
 
-    if (!supabase) return;
-    const { data, error } = await supabase
-      .from("questions")
-      .select("id, target_profile_id, body, created_at")
-      .is("target_profile_id", null)
-      .order("created_at", { ascending: false })
-      .limit(50);
-    if (error) {
+    try {
+      const { questions: feed } = await apiRequest<{ questions: Question[] }>("/feed");
+      setQuestions(feed);
+    } catch (error) {
+      console.error("Could not refresh the question feed", error);
       setNotice(t.loadError);
-      return;
     }
-    setQuestions(data ?? []);
-  }, [activeProfile?.public_id, authUser?.id, t.loadError]);
+  }, [activeProfile?.public_id, t.loadError]);
 
   const refreshNotifications = useCallback(async () => {
-    if (!supabase) return;
     const userId = authUserRef.current?.id;
     if (!userId) {
       setNotifications([]);
       return;
     }
 
-    const { data, error } = await supabase.rpc("get_my_notifications");
-    if (authUserRef.current?.id !== userId) return;
-    if (error) {
+    try {
+      const { notifications: items } = await apiRequest<{ notifications: AppNotification[] }>("/notifications");
+      if (authUserRef.current?.id !== userId) return;
+      setNotifications(items);
+    } catch (error) {
+      if (authUserRef.current?.id !== userId) return;
+      console.error("Could not refresh notifications", error);
       setNotice(t.notificationError);
-      return;
     }
-    setNotifications((data ?? []) as AppNotification[]);
   }, [t.notificationError]);
 
   useEffect(() => {
@@ -726,25 +689,16 @@ function App() {
   }, [activeProfile?.public_id]);
 
   useEffect(() => {
-    if (!supabase) {
-      setQuestions(demoQuestions);
-      setIsLoading(false);
-      return;
-    }
-
     let active = true;
 
     async function loadSession() {
       try {
-        const sessionResult = await supabase!.auth.getSession();
+        const { user, profile } = await apiRequest<{ user: AuthUser | null; profile: Profile | null }>("/me");
         if (!active) return;
-        if (sessionResult.error) setNotice(t.loadError);
-
-        const user = sessionResult.data.session?.user ?? null;
         authUserRef.current = user;
         setAuthUser(user);
+        setMyProfile(profile);
         setIncludeAskButton(Boolean(user));
-        if (user) void loadOwnedProfile(user.id);
       } catch (error) {
         if (!active) return;
         console.error("Could not load the current session", error);
@@ -756,30 +710,18 @@ function App() {
       if (requestedProfileId) {
         void loadSession();
         try {
-          const { data, error } = await publicSupabase!.rpc("get_shared_profile", {
-            p_share_id: requestedProfileId,
-          });
+          const shared = await apiRequest<{ profile: Profile; questions: Question[] }>(
+            `/profiles/${encodeURIComponent(requestedProfileId)}`,
+          );
           if (!active) return;
-          if (error || !data) {
-            if (error) {
-              console.error("Could not load shared profile", { code: error.code, message: error.message });
-              setNotice(
-                error.code === "PGRST202" || error.code === "PGRST203" || error.code === "42883"
-                  ? t.profileSetupError
-                  : t.profileLoadError,
-              );
-            } else {
-              setNotice(t.profileUnavailable);
-            }
-          } else {
-            const shared = data as unknown as SharedProfile;
-            setActiveProfile(shared);
-            setQuestions(shared.questions ?? []);
-          }
+          setActiveProfile(shared.profile);
+          setQuestions(shared.questions);
         } catch (error) {
           if (active) {
             console.error("Could not load shared profile", error);
-            setNotice(t.profileLoadError);
+            setNotice(error instanceof ApiError && error.status === 404
+              ? t.profileUnavailable
+              : t.profileLoadError);
           }
         } finally {
           if (active) setIsLoading(false);
@@ -787,50 +729,32 @@ function App() {
         return;
       }
 
-      const [sessionResult, questionsResult] = await Promise.all([
-        supabase!.auth.getSession(),
-        supabase!
-          .from("questions")
-          .select("id, target_profile_id, body, created_at")
-          .is("target_profile_id", null)
-          .order("created_at", { ascending: false })
-          .limit(50),
-      ]);
-      if (!active) return;
-
-      if (sessionResult.error || questionsResult.error) setNotice(t.loadError);
-      else setQuestions(questionsResult.data ?? []);
-
-      const user = sessionResult.data.session?.user ?? null;
-      authUserRef.current = user;
-      setAuthUser(user);
-      setIncludeAskButton(Boolean(user));
-      if (user) void loadOwnedProfile(user.id);
-      setIsLoading(false);
+      try {
+        const [session, feed] = await Promise.all([
+          apiRequest<{ user: AuthUser | null; profile: Profile | null }>("/me"),
+          apiRequest<{ questions: Question[] }>("/feed"),
+        ]);
+        if (!active) return;
+        authUserRef.current = session.user;
+        setAuthUser(session.user);
+        setMyProfile(session.profile);
+        setIncludeAskButton(Boolean(session.user));
+        setQuestions(feed.questions);
+      } catch (error) {
+        if (!active) return;
+        console.error("Could not load initial application data", error);
+        setNotice(t.loadError);
+        setQuestions(demoQuestions);
+      } finally {
+        if (active) setIsLoading(false);
+      }
     }
 
     void loadInitial();
-    const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
-      const user = session?.user ?? null;
-      const resetWishSettings = event === "INITIAL_SESSION"
-        || event === "SIGNED_IN"
-        || event === "SIGNED_OUT"
-        || authUserRef.current?.id !== user?.id;
-      authUserRef.current = user;
-      setAuthUser(user);
-      if (resetWishSettings) {
-        setIncludeAskButton(Boolean(user));
-        setCreatedWish(null);
-      }
-      if (user) window.setTimeout(() => void loadOwnedProfile(user.id), 0);
-      else setMyProfile(null);
-    });
-
     return () => {
       active = false;
-      authListener.subscription.unsubscribe();
     };
-  }, [loadOwnedProfile, requestedProfileId, t.loadError, t.profileLoadError, t.profileSetupError, t.profileUnavailable]);
+  }, [requestedProfileId, t.loadError, t.profileLoadError, t.profileUnavailable]);
 
   useEffect(() => {
     if (activeProfile && isOwnerViewingProfile) {
@@ -839,64 +763,31 @@ function App() {
   }, [activeProfile?.public_id, isOwnerViewingProfile, refreshQuestions]);
 
   useEffect(() => {
-    const client = publicSupabase;
     const profileId = activeProfile?.public_id;
-    if (!client || !profileId) return;
+    if (!profileId) return;
 
-    let active = true;
-    const channel = client
-      .channel(`profile:${profileId}`)
-      .on("broadcast", { event: "profile_updated" }, () => {
-        if (active) void refreshQuestions(profileId);
-      })
-      .subscribe((status) => {
-        if (!active) return;
-        if (status === "SUBSCRIBED") {
-          void refreshQuestions(profileId);
-        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          setNotice(t.realtimeError);
-        }
-      });
-
-    return () => {
-      active = false;
-      void client.removeChannel(channel);
-    };
+    const stream = openEventStream(`/events/profile/${encodeURIComponent(profileId)}`);
+    const refresh = () => void refreshQuestions(profileId);
+    stream.addEventListener("profile_updated", refresh);
+    stream.onopen = refresh;
+    stream.onerror = () => setNotice(t.realtimeError);
+    return () => stream.close();
   }, [activeProfile?.public_id, refreshQuestions, t.realtimeError]);
 
   useEffect(() => {
-    const client = supabase;
-    if (!client || !authUser) {
+    if (!authUser) {
       setNotifications([]);
       setShowNotifications(false);
       return;
     }
 
-    let active = true;
-    const channel = client
-      .channel(`notifications-${authUser.id}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "notifications",
-          filter: `recipient_id=eq.${authUser.id}`,
-        },
-        () => {
-          if (active) void refreshNotifications();
-        },
-      )
-      .subscribe((status) => {
-        if (active && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) {
-          setNotice(t.notificationError);
-        }
-      });
-
+    const stream = openEventStream("/events/notifications");
+    stream.addEventListener("notification", () => void refreshNotifications());
+    stream.onopen = () => void refreshNotifications();
+    stream.onerror = () => setNotice(t.notificationError);
     void refreshNotifications();
     return () => {
-      active = false;
-      void client.removeChannel(channel);
+      stream.close();
     };
   }, [authUser?.id, refreshNotifications, t.notificationError]);
 
@@ -912,7 +803,6 @@ function App() {
 
   async function submitAuth(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!supabase) return;
     setIsBusy(true);
 
     if (authStep === "identifier") {
@@ -923,18 +813,22 @@ function App() {
         return;
       }
 
-      const { data, error } = await supabase.functions.invoke("account-auth", {
-        body: { action: "check", identifier },
-      });
-      if (error || typeof data?.exists !== "boolean") {
+      try {
+        const { exists } = await apiRequest<{ exists: boolean }>("/auth/check", {
+          method: "POST",
+          body: JSON.stringify({ identifier }),
+        });
+        if (exists) {
+          setAuthStep("password");
+        } else {
+          const isEmail = identifier.includes("@");
+          setAuthEmail(isEmail ? identifier : "");
+          setAuthUsername(isEmail ? "" : identifier.toLowerCase().replace(/[^a-z0-9_]/g, ""));
+          setAuthStep("register");
+        }
+      } catch (error) {
+        console.error("Could not check the login identifier", error);
         setNotice(t.authError);
-      } else if (data.exists) {
-        setAuthStep("password");
-      } else {
-        const isEmail = identifier.includes("@");
-        setAuthEmail(isEmail ? identifier : "");
-        setAuthUsername(isEmail ? "" : identifier.toLowerCase().replace(/[^a-z0-9_]/g, ""));
-        setAuthStep("register");
       }
       setIsBusy(false);
       return;
@@ -948,33 +842,22 @@ function App() {
 
     if (authStep === "password") {
       const identifier = authIdentifier.trim();
-      if (identifier.includes("@")) {
-        const { error } = await supabase.auth.signInWithPassword({ email: identifier, password });
-        if (error) setNotice(error.code === "email_not_confirmed" ? t.emailNotVerified : t.badCredentials);
-        else {
-          setNotice(t.loginSuccess);
-          setShowAuthForm(false);
-        }
-      } else {
-        const { data, error } = await supabase.functions.invoke("account-auth", {
-          body: { action: "username-login", identifier, password },
+      try {
+        const { user } = await apiRequest<{ user: AuthUser }>("/auth/login", {
+          method: "POST",
+          body: JSON.stringify({ identifier, password }),
         });
-        const session = data?.session;
-        if (data?.error === "email_not_confirmed") {
-          setNotice(t.emailNotVerified);
-        } else if (error || !session?.access_token || !session?.refresh_token) {
-          setNotice(t.badCredentials);
-        } else {
-          const { error: sessionError } = await supabase.auth.setSession({
-            access_token: session.access_token,
-            refresh_token: session.refresh_token,
-          });
-          if (sessionError) setNotice(t.authError);
-          else {
-            setNotice(t.loginSuccess);
-            setShowAuthForm(false);
-          }
-        }
+        authUserRef.current = user;
+        setAuthUser(user);
+        setMyProfile(null);
+        setIncludeAskButton(true);
+        setCreatedWish(null);
+        void loadOwnedProfile(user.id);
+        setNotice(t.loginSuccess);
+        setShowAuthForm(false);
+      } catch (error) {
+        console.error("Login failed", error);
+        setNotice(error instanceof ApiError && error.status === 401 ? t.badCredentials : t.authError);
       }
       setIsBusy(false);
       return;
@@ -988,25 +871,39 @@ function App() {
       return;
     }
 
-    const { data, error } = await supabase.functions.invoke("account-auth", {
-      body: {
-        action: "register",
-        email: cleanEmail,
-        username: cleanUsername,
-        display_name: authDisplayName.trim(),
-        password,
-      },
-    });
-    if (error || data?.error) {
-      setNotice(data?.error === "duplicate_handle" ? t.duplicateHandle : t.authError);
-    } else if (data?.verification_required) {
+    try {
+      const { user } = await apiRequest<{ user: AuthUser }>("/auth/register", {
+        method: "POST",
+        body: JSON.stringify({
+          email: cleanEmail,
+          username: cleanUsername,
+          display_name: authDisplayName.trim(),
+          password,
+        }),
+      });
+      authUserRef.current = user;
+      setAuthUser(user);
+      setMyProfile(null);
+      setIncludeAskButton(true);
+      setCreatedWish(null);
+      void loadOwnedProfile(user.id);
       setPassword("");
       setShowAuthForm(false);
-      setNotice(t.verificationSent);
-    } else {
-      setNotice(t.authError);
+      setNotice(t.loginSuccess);
+    } catch (error) {
+      console.error("Account registration failed", error);
+      if (error instanceof ApiError && error.code === "duplicate_handle") {
+        setNotice(t.duplicateHandle);
+      } else if (error instanceof ApiError && error.code === "duplicate_email") {
+        setNotice(t.duplicateEmail);
+      } else if (error instanceof ApiError && error.code === "duplicate_profile") {
+        setNotice(t.duplicateProfile);
+      } else {
+        setNotice(t.authError);
+      }
+    } finally {
+      setIsBusy(false);
     }
-    setIsBusy(false);
   }
 
   function resetAuthStep() {
@@ -1060,18 +957,23 @@ function App() {
   }
 
   async function signOut() {
-    if (!supabase) return;
-    const { error } = await supabase.auth.signOut();
-    if (error) setNotice(t.authError);
-    else {
+    try {
+      await apiRequest<void>("/auth/logout", { method: "POST", body: "{}" });
+      authUserRef.current = null;
+      setAuthUser(null);
+      setMyProfile(null);
+      setNotifications([]);
       setShowProfileForm(false);
       setNotice(t.logoutSuccess);
+    } catch (error) {
+      console.error("Could not sign out", error);
+      setNotice(t.authError);
     }
   }
 
   async function createProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!supabase || !authUser) {
+    if (!authUser) {
       setNotice(t.accountRequired);
       setShowAuthForm(true);
       return;
@@ -1085,44 +987,28 @@ function App() {
     }
 
     setIsBusy(true);
-    const { data, error } = await supabase
-      .from("profiles")
-      .insert({ owner_id: authUser.id, handle: cleanHandle, display_name: cleanName })
-      .select("id, handle, display_name, public_id")
-      .single();
-    if (error) {
-      setNotice(error.code === "23505" ? (error.message.includes("owner_id") ? t.duplicateProfile : t.duplicateHandle) : t.profileError);
-    } else {
-      setMyProfile(data as Profile);
+    try {
+      const { profile } = await apiRequest<{ profile: Profile }>("/profiles", {
+        method: "POST",
+        body: JSON.stringify({ handle: cleanHandle, display_name: cleanName }),
+      });
+      setMyProfile(profile);
       setShowProfileForm(false);
       setNotice(t.profileSuccess);
+    } catch (error) {
+      console.error("Could not create profile", error);
+      setNotice(error instanceof ApiError && error.code === "duplicate_profile"
+        ? t.duplicateProfile
+        : error instanceof ApiError && error.code === "duplicate_handle"
+          ? t.duplicateHandle
+          : t.profileError);
+    } finally {
+      setIsBusy(false);
     }
-    setIsBusy(false);
-  }
-
-  function dispatchNotificationEmail(questionId: string, successNotice: string) {
-    if (!supabase) return;
-    const warningNotice = `${successNotice} ${t.emailNotificationError}`;
-    void supabase.functions
-      .invoke("send-notification-email", { body: { question_id: questionId } })
-      .then(({ error }) => {
-        if (error) {
-          console.error("Notification email dispatch failed", error);
-          setNotice((current) => current === successNotice ? warningNotice : current);
-        }
-      })
-      .catch((error: unknown) => {
-        console.error("Notification email dispatch failed", error);
-        setNotice((current) => current === successNotice ? warningNotice : current);
-      });
   }
 
   async function sendQuestion(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!supabase) {
-      setNotice(t.demo);
-      return;
-    }
     if (!activeProfile) {
       setNotice(t.profileLinkRequired);
       return;
@@ -1134,32 +1020,20 @@ function App() {
     }
     setIsSending(true);
     try {
-      const { data: questionId, error } = await supabase.rpc("submit_profile_question", {
-        p_target_profile_id: activeProfile.id,
-        p_asker_profile_id: showNameOnQuestion && authUser && myProfile ? myProfile.id : null,
-        p_body: body,
+      await apiRequest<{ id: string }>("/questions", {
+        method: "POST",
+        body: JSON.stringify({
+          target_profile_id: activeProfile.id,
+          asker_profile_id: showNameOnQuestion && authUser && myProfile ? myProfile.id : null,
+          body,
+        }),
       });
-      if (error) {
-        console.error("Question submission failed", { code: error.code, message: error.message });
-        setNotice(
-          error.code === "PGRST202" || error.code === "PGRST203" || error.code === "42883"
-            ? t.questionSetupError
-            : t.questionError,
-        );
-        return;
-      }
-      if (typeof questionId !== "string") {
-        console.error("Question submission RPC returned no question ID");
-        setNotice(t.questionError);
-        return;
-      }
 
       saveQuestionDraft(activeProfile.public_id, "");
       setQuestionText("");
       setDraftRecoveryProfileId(getSavedQuestionDraftProfileId());
       setShowNameOnQuestion(false);
       setNotice(t.questionSuccess);
-      dispatchNotificationEmail(questionId, t.questionSuccess);
     } catch (error) {
       console.error("Question submission request failed", error);
       setNotice(t.questionError);
@@ -1170,10 +1044,6 @@ function App() {
 
   async function sendAnswer(event: FormEvent<HTMLFormElement>, questionId: string) {
     event.preventDefault();
-    if (!supabase) {
-      setNotice(t.demo);
-      return;
-    }
     if (!isOwnerViewingProfile) {
       setNotice(t.answerPermissionError);
       return;
@@ -1189,30 +1059,20 @@ function App() {
 
     setAnsweringQuestionId(questionId);
     try {
-      const { error } = await supabase.rpc("answer_profile_question", {
-        p_question_id: questionId,
-        p_body: body,
+      await apiRequest<{ ok: boolean }>(`/questions/${encodeURIComponent(questionId)}/answer`, {
+        method: "POST",
+        body: JSON.stringify({ body }),
       });
-      if (error) {
-        console.error("Question answer failed", { code: error.code, message: error.message });
-        const errorNotice =
-          ["PGRST202", "PGRST203", "PGRST204", "42703", "42883"].includes(error.code)
-            ? t.answerSetupError
-            : error.code === "42501" || error.code === "PGRST301"
-              ? t.answerPermissionError
-              : error.code === "22023" || error.code === "23514"
-                ? t.answerTooLong
-                  : t.answerError;
-        setNotice(`${errorNotice} (${error.code})`);
-        return;
-      }
       setEditingAnswerId(null);
       setNotice(isUpdating ? t.answerUpdated : t.answerSuccess);
-      if (!isUpdating) dispatchNotificationEmail(questionId, t.answerSuccess);
       void refreshQuestions();
     } catch (error) {
       console.error("Question answer request failed", error);
-      setNotice(t.answerNetworkError);
+      setNotice(error instanceof ApiError && error.status === 403
+        ? t.answerPermissionError
+        : error instanceof ApiError && error.status === 400
+          ? t.answerTooLong
+          : t.answerNetworkError);
     } finally {
       setAnsweringQuestionId(null);
     }
@@ -1232,11 +1092,6 @@ function App() {
 
   async function saveQuestionEdit(event: FormEvent<HTMLFormElement>, questionId: string) {
     event.preventDefault();
-    if (!supabase) {
-      setNotice(t.demo);
-      return;
-    }
-
     const question = questions.find((item) => item.id === questionId);
     const body = questionEditDraft.trim();
     if (!authUser || !question?.can_manage_question) {
@@ -1250,21 +1105,10 @@ function App() {
 
     setSavingQuestionId(questionId);
     try {
-      const { error } = await supabase.rpc("update_profile_question", {
-        p_question_id: questionId,
-        p_body: body,
+      await apiRequest<{ ok: boolean }>(`/questions/${encodeURIComponent(questionId)}`, {
+        method: "PUT",
+        body: JSON.stringify({ body }),
       });
-      if (error) {
-        console.error("Question update failed", { code: error.code, message: error.message });
-        setNotice(
-          ["PGRST202", "PGRST203", "42883"].includes(error.code)
-            ? t.postActionSetupError
-            : error.code === "42501" || error.code === "PGRST301"
-              ? t.postActionPermissionError
-              : t.postActionError,
-        );
-        return;
-      }
 
       setEditingQuestionId(null);
       setQuestionEditDraft("");
@@ -1272,17 +1116,15 @@ function App() {
       void refreshQuestions();
     } catch (error) {
       console.error("Question update request failed", error);
-      setNotice(t.postActionError);
+      setNotice(error instanceof ApiError && error.status === 403
+        ? t.postActionPermissionError
+        : t.postActionError);
     } finally {
       setSavingQuestionId(null);
     }
   }
 
   async function deleteQuestionPost(questionId: string, kind: "question" | "answer") {
-    if (!supabase) {
-      setNotice(t.demo);
-      return;
-    }
     const question = questions.find((item) => item.id === questionId);
     const canManage = kind === "question"
       ? Boolean(authUser && question?.can_delete_question)
@@ -1295,21 +1137,12 @@ function App() {
 
     setDeletingPostId(questionId);
     try {
-      const { error } = await supabase.rpc(
-        kind === "question" ? "delete_profile_question" : "delete_profile_answer",
-        { p_question_id: questionId },
+      await apiRequest<void>(
+        kind === "question"
+          ? `/questions/${encodeURIComponent(questionId)}`
+          : `/questions/${encodeURIComponent(questionId)}/answer`,
+        { method: "DELETE", body: "{}" },
       );
-      if (error) {
-        console.error("Q&A delete failed", { kind, code: error.code, message: error.message });
-        setNotice(
-          ["PGRST202", "PGRST203", "42883"].includes(error.code)
-            ? t.postActionSetupError
-            : error.code === "42501" || error.code === "PGRST301"
-              ? t.postActionPermissionError
-              : t.postActionError,
-        );
-        return;
-      }
 
       setOpenPostMenu(null);
       setEditingAnswerId(null);
@@ -1323,19 +1156,23 @@ function App() {
       void refreshQuestions();
     } catch (error) {
       console.error("Q&A delete request failed", { kind, error });
-      setNotice(t.postActionError);
+      setNotice(error instanceof ApiError && error.status === 403
+        ? t.postActionPermissionError
+        : t.postActionError);
     } finally {
       setDeletingPostId(null);
     }
   }
 
   async function openNotification(notification: AppNotification) {
-    if (!supabase) return;
     if (!notification.read_at) {
-      const { error } = await supabase.rpc("mark_notification_read", {
-        p_notification_id: notification.id,
-      });
-      if (error) {
+      try {
+        await apiRequest<{ ok: boolean }>(
+          `/notifications/${encodeURIComponent(notification.id)}/read`,
+          { method: "POST", body: "{}" },
+        );
+      } catch (error) {
+        console.error("Could not mark notification as read", error);
         setNotice(t.notificationError);
         return;
       }
@@ -1393,20 +1230,12 @@ function App() {
     setActiveProfile(null);
     setQuestions([]);
     window.history.replaceState({}, "", window.location.pathname);
-    if (supabase) {
-      void supabase
-        .from("questions")
-        .select("id, target_profile_id, body, created_at")
-        .is("target_profile_id", null)
-        .order("created_at", { ascending: false })
-        .limit(50)
-        .then(({ data, error }) => {
-          if (error) setNotice(t.loadError);
-          else setQuestions(data ?? []);
-        });
-    } else {
-      setQuestions(demoQuestions);
-    }
+    void apiRequest<{ questions: Question[] }>("/feed")
+      .then(({ questions: feed }) => setQuestions(feed))
+      .catch((error: unknown) => {
+        console.error("Could not reload the question feed", error);
+        setNotice(t.loadError);
+      });
   }
 
   return (
@@ -1507,7 +1336,7 @@ function App() {
               <label>{t.password}<input type="password" autoComplete="new-password" minLength={8} value={password} onChange={(event) => setPassword(event.target.value)} required /></label>
             </>
           )}
-          <button className="button button-dark" disabled={isBusy || !isSupabaseConfigured}>
+          <button className="button button-dark" disabled={isBusy}>
             {isBusy ? "…" : authStep === "identifier" ? t.continue : authStep === "password" ? t.login : t.createAccount}<span>↗</span>
           </button>
         </form>
@@ -1734,7 +1563,6 @@ function App() {
             </section>
           )}
         <div className="questions-column" id="questions">
-          {!isSupabaseConfigured && <div className="config-notice"><span>ⓘ</span><p>{t.demo} <code>.env</code></p></div>}
           <div className="feed-heading">
             <div className="section-heading">
               <span className="section-kicker">{isOwnerViewingProfile ? t.yourInbox : activeProfile ? t.publicAnswers : t.sectionTwo}</span>
@@ -1892,7 +1720,7 @@ function App() {
             </div>
             <div className="form-bottom">
               <span className="public-label"><span /> {t.profileOnly}</span>
-              <button className="button button-dark send-button" type="submit" disabled={!isSupabaseConfigured || isSending}>
+              <button className="button button-dark send-button" type="submit" disabled={isSending}>
                 {isSending ? t.sending : t.send} <span>↗</span>
               </button>
             </div>
