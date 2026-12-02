@@ -7,9 +7,6 @@ dist/
 
 *.tsbuildinfo
 
-supabase/.temp/
-supabase/.branches/
-
 *.log
 npm-debug.log*
 .DS_Store

@@ -9,23 +9,22 @@ A Sinhala/English anonymous question wall with private profile inboxes, a public
 - PostgreSQL 16
 - PostgreSQL `LISTEN`/`NOTIFY` streamed to the browser with Server-Sent Events
 
-The application no longer uses Supabase. Accounts use email or username with a password; email verification is not required.
-The existing `supabase/` SQL and function files are retained as legacy references and are not part of this deployment.
+Accounts use email or username with a password; email verification is not required.
 
 ## Local development
 
 1. Install Node.js 20+.
 2. Copy `.env.example` to `.env`.
 3. Set `DATABASE_URL` to a PostgreSQL 16 database connection string and replace `JWT_SECRET` with a random value of at least 32 characters.
-4. Run [`database/schema.sql`](./database/schema.sql) in the database.
+4. Run [`migrations/001_initial_schema.sql`](./migrations/001_initial_schema.sql) in the database.
 5. Run `npm install`, then `npm run dev`.
 
 The development command starts Vite and the API server together. The frontend proxies `/api` requests to the local Node server.
 
 ## EThioDeploy deployment
 
-1. Create a fresh PostgreSQL 16 database. The selected migration starts with a fresh database; it does not import Supabase accounts or data.
-2. Run [`database/schema.sql`](./database/schema.sql) using the database SQL console.
+1. Create a fresh PostgreSQL 16 database. The selected migration starts with a fresh database; it does not import existing accounts or data.
+2. Set the EThioDeploy migration directory to the repository's root `migrations/` folder; it contains [`001_initial_schema.sql`](./migrations/001_initial_schema.sql). If the platform does not apply migrations automatically, run that SQL file in the database SQL console.
 3. Deploy the repository as a Node.js application. Build with `npm ci && npm run build`; start with `npm start`.
 4. In the EThioDeploy server environment, set:
    - `DATABASE_URL`: the PostgreSQL connection string, kept server-side only.
